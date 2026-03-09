@@ -1,0 +1,97 @@
+# DSAR_Compliance_Logger.py
+# Purpose: Simulates the automated logging of Data Subject Access Requests (DSAR)
+# Ensures compliance with the DPDP Act 2023 and DPDP Rules 2025 user rights tracking
+
+import sqlite3
+import pandas as pd
+from datetime import datetime, timedelta
+
+def initialize_database():
+    """
+    Initializes the SQLite database for secure DSAR tracking.
+    Under DPDP Rules, maintaining an audit trail of user requests is critical
+    for demonstrating compliance to the Data Protection Board.
+    """
+    conn = sqlite3.connect('dpdp_dsar_logs.db')
+    cursor = conn.cursor()
+    
+    # Create an isolated table for DSARs to ensure data integrity
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS dsar_requests (
+            request_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            data_principal_id TEXT NOT NULL,
+            request_type TEXT NOT NULL,
+            date_received DATE NOT NULL,
+            deadline DATE NOT NULL,
+            status TEXT NOT NULL
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+def log_dsar_request(principal_id, request_type):
+    """
+    Logs a new Data Subject Access Request (DSAR) and calculates the statutory deadline.
+    The DPDP Rules mandate grievance and rights resolution within specific timelines (max 90 days).
+    We set a strict internal SLA of 30 days to prevent regulatory breaches.
+    """
+    conn = sqlite3.connect('dpdp_dsar_logs.db')
+    cursor = conn.cursor()
+    
+    date_received = datetime.now()
+    
+    # Setting a strict internal Service Level Agreement (SLA) of 30 days
+    deadline = date_received + timedelta(days=30)
+    
+    # Insert the request securely into the database
+    cursor.execute('''
+        INSERT INTO dsar_requests (data_principal_id, request_type, date_received, deadline, status)
+        VALUES (?,?,?,?,?)
+    ''', (principal_id, request_type, date_received.strftime("%Y-%m-%d"), deadline.strftime("%Y-%m-%d"), 'Pending Investigation'))
+    
+    conn.commit()
+    print(f"[LOG] {request_type} request recorded for Principal ID: {principal_id}. Statutory Deadline: {deadline.strftime('%Y-%m-%d')}")
+    conn.close()
+
+def generate_dpo_compliance_report():
+    """
+    Generates an automated Pandas DataFrame alert report for the Data Protection Officer (DPO).
+    Identifies requests nearing their legal deadline to prevent DPB penalties.
+    """
+    conn = sqlite3.connect('dpdp_dsar_logs.db')
+    df = pd.read_sql_query("SELECT * FROM dsar_requests", conn)
+    conn.close()
+    
+    # Convert string dates back to datetime objects for calculation
+    df['deadline'] = pd.to_datetime(df['deadline'])
+    
+    # Filter for requests nearing deadline (e.g., within 5 days) that are still pending
+    nearing_breach = df[(df['deadline'] <= datetime.now() + timedelta(days=5)) & (df['status'] == 'Pending Investigation')]
+    
+    print("\n" + "="*50)
+    print("--- DPO URGENT ACTION ALERT REPORT ---")
+    print("="*50)
+    
+    # Alert logic for the DPO dashboard
+    if not nearing_breach.empty:
+        print(nearing_breach[['data_principal_id', 'request_type', 'deadline']])
+        print("\nWARNING: Immediate action required to prevent regulatory breach under DPDP Act.")
+    else:
+        print("All DSARs are currently within safe processing SLAs. No immediate regulatory risk.")
+        
+    return df
+
+# ==========================================
+# Execution Block (Simulating the Workflow)
+# ==========================================
+if __name__ == "__main__":
+    # 1. Initialize the secure tracking database
+    initialize_database()
+    
+    # 2. Simulate incoming user requests from the company's privacy portal
+    log_dsar_request("user_IN_9942", "Data Erasure (Right to be Forgotten)")
+    log_dsar_request("user_IN_1023", "Data Access Summary")
+    log_dsar_request("user_IN_5581", "Consent Withdrawal")
+    
+    # 3. Generate daily insights for the DPO dashboard
+    generate_dpo_compliance_report()
